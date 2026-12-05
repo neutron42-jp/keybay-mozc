@@ -4,12 +4,16 @@ use std::ptr;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
+use crate::config::{
+    MozcRequestPrefs, fetch_live_config_if_running, mozc_converter_schema,
+    run_custom_action, sync_config_to_server,
+};
 use crate::ipc::MozcIpcClient;
 use crate::session::MozcSessionPool;
 use crate::types::{
-    ConfigField, ConfigFieldKind, ConfigSchema, ConvertOutput, ConvertRequest,
-    NativeModuleManifest, PluginMetadata, PreeditBuffer, PreeditOp, Segment,
-    SessionIntentContextOwned, SessionIntentOutcome, SessionState, SlotKind,
+    ConfigSchema, ConvertOutput, ConvertRequest, NativeModuleManifest, PluginMetadata,
+    PreeditBuffer, PreeditOp, Segment, SessionIntentContextOwned, SessionIntentOutcome,
+    SessionState, SlotKind,
 };
 
 fn build_manifest() -> NativeModuleManifest {
@@ -46,24 +50,10 @@ fn build_manifest() -> NativeModuleManifest {
                 name: "Mozc Converter (mozc_server)".into(),
                 version: "0.1.0".into(),
                 provides: vec![SlotKind::Converter],
-                config_schema: ConfigSchema {
-                    plugin_id: "mozc.converter".into(),
-                    display_name: "Mozc Converter (mozc_server)".into(),
-                    description: Some(
-                        "Connects to existing mozc_server to run full Mozc conversion, prediction, and learning while keeping Keymap separate".into(),
-                    ),
-                    fields: vec![ConfigField {
-                        key: "page_size".into(),
-                        label: "Candidates Per Page (Mozc Request)".into(),
-                        description: None,
-                        spec: ConfigFieldKind::IntRange {
-                            min: 1,
-                            max: 9,
-                            step: 1,
-                            default: 9,
-                        },
-                    }],
-                    custom_actions: Vec::new(),
+                config_schema: {
+                    let client = MozcIpcClient::new(None);
+                    let live = fetch_live_config_if_running(&client);
+                    mozc_converter_schema(live.as_ref())
                 },
             },
         ],
@@ -130,12 +120,12 @@ pub extern "C" fn keybay_module_create(
 
     let pool = MozcSessionPool::new(MozcIpcClient::new(None));
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(cfg_str)
-        && let Some(ps) = val
-            .get("mozc.converter")
-            .and_then(|c| c.get("page_size"))
-            .and_then(|v| v.as_u64())
+        && let Some(conv) = val.get("mozc.converter")
     {
-        pool.set_page_size(ps as u32);
+        pool.set_request_prefs(MozcRequestPrefs::from_converter_json(conv));
+        if let Err(e) = sync_config_to_server(pool.client(), conv) {
+            tracing::warn!("failed to sync mozc config on module init: {e}");
+        }
     }
 
     Box::into_raw(Box::new(ModuleHandle { pool })) as *mut c_void
@@ -303,6 +293,17 @@ fn dispatch_call(
             } else {
                 anyhow::bail!("unknown mozc native method '{}'", req.method)
             }
+        }
+        "custom_action" => {
+            #[derive(Deserialize)]
+            struct Req {
+                action_id: String,
+                #[serde(default)]
+                payload: serde_json::Value,
+            }
+            let req: Req = serde_json::from_str(input_json)?;
+            let out = run_custom_action(pool.client(), &req.action_id, &req.payload)?;
+            Ok(serde_json::to_string(&out)?)
         }
         other => anyhow::bail!("unsupported mozc module op '{other}'"),
     }

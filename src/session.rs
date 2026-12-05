@@ -8,6 +8,7 @@ use crate::types::{
 };
 use tracing::{debug, warn};
 
+use crate::config::MozcRequestPrefs;
 use crate::ipc::MozcIpcClient;
 use crate::proto::mozc::commands;
 
@@ -22,7 +23,7 @@ struct CachedSession {
 pub struct MozcSessionPool {
     client: MozcIpcClient,
     sessions: Mutex<HashMap<u64, CachedSession>>,
-    default_page_size: Mutex<u32>,
+    request_prefs: Mutex<MozcRequestPrefs>,
 }
 
 impl MozcSessionPool {
@@ -30,7 +31,7 @@ impl MozcSessionPool {
         Self {
             client,
             sessions: Mutex::new(HashMap::new()),
-            default_page_size: Mutex::new(9),
+            request_prefs: Mutex::new(MozcRequestPrefs::default()),
         }
     }
 
@@ -39,7 +40,11 @@ impl MozcSessionPool {
     }
 
     pub fn set_page_size(&self, page_size: u32) {
-        *self.default_page_size.lock().expect("page_size lock") = page_size.clamp(1, 9);
+        self.request_prefs.lock().expect("request_prefs lock").page_size = page_size.clamp(1, 9);
+    }
+
+    pub fn set_request_prefs(&self, prefs: MozcRequestPrefs) {
+        *self.request_prefs.lock().expect("request_prefs lock") = prefs;
     }
 
     fn ensure_mozc_session(&self, session_id: u64) -> Result<CachedSession> {
@@ -62,11 +67,11 @@ impl MozcSessionPool {
             .id
             .ok_or_else(|| anyhow::anyhow!("mozc CREATE_SESSION returned no session id"))?;
 
-        let page_size = *self.default_page_size.lock().expect("page_size lock");
+        let prefs = self.request_prefs.lock().expect("request_prefs lock").clone();
         let req_input = commands::Input {
             r#type: commands::input::CommandType::SetRequest as i32,
             id: Some(mozc_id),
-            request: Some(build_default_request(page_size as i32)),
+            request: Some(build_request(&prefs)),
             ..Default::default()
         };
         let _ = self.client.call(&req_input);
@@ -991,10 +996,14 @@ impl Drop for MozcSessionPool {
     }
 }
 
-fn build_default_request(page_size: i32) -> commands::Request {
+fn build_request(prefs: &MozcRequestPrefs) -> commands::Request {
     use commands::request::AdditionalRenderableCharacterGroup as G;
     commands::Request {
-        candidate_page_size: Some(page_size),
+        candidate_page_size: Some(prefs.page_size.clamp(1, 9) as i32),
+        kana_modifier_insensitive_conversion: Some(prefs.kana_modifier_insensitive_conversion),
+        space_on_alphanumeric: Some(prefs.space_on_alphanumeric),
+        language_aware_input: Some(prefs.language_aware_input),
+        update_input_mode_from_surrounding_text: Some(prefs.update_input_mode_from_surrounding_text),
         additional_renderable_character_groups: vec![
             G::KanaSupplement60 as i32,
             G::KanaSupplementAndKanaExtendedA100 as i32,
