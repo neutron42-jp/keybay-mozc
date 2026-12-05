@@ -1080,6 +1080,46 @@ impl MozcSessionPool {
         reading: &str,
         context: Option<commands::Context>,
     ) -> Result<commands::Output> {
+        // Sending resolved non-ASCII kana via SendKey(key_string) avoids mozc_server's
+        // ~11ms UpdateComposition composition-graph pass while yielding identical Space segments.
+        if !reading.is_empty() && !reading.chars().any(|c| c.is_ascii()) {
+            let sk = commands::Input {
+                r#type: commands::input::CommandType::SendKey as i32,
+                id: Some(mozc_id),
+                context: context.clone(),
+                key: Some(commands::KeyEvent {
+                    key_string: Some(reading.to_string()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            if let Ok(sk_out) = self.client.call(&sk)
+                && sk_out.preedit.as_ref().is_some_and(|p| {
+                    p.segment.iter().map(|s| s.value.as_str()).collect::<String>() == reading
+                })
+            {
+                let conv = commands::Input {
+                    r#type: commands::input::CommandType::SendKey as i32,
+                    id: Some(mozc_id),
+                    context,
+                    key: Some(commands::KeyEvent {
+                        special_key: Some(commands::key_event::SpecialKey::Space as i32),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                return self.client.call(&conv);
+            }
+            let _ = self.client.call(&commands::Input {
+                r#type: commands::input::CommandType::SendCommand as i32,
+                id: Some(mozc_id),
+                command: Some(commands::SessionCommand {
+                    r#type: commands::session_command::CommandType::Revert as i32,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        }
         let upd = commands::Input {
             r#type: commands::input::CommandType::SendCommand as i32,
             id: Some(mozc_id),
