@@ -1261,27 +1261,32 @@ impl MozcSessionPool {
 
         let full_reading: String = req.segments.iter().map(|s| s.reading.as_str()).collect();
         if req.is_suggest {
-            let upd = commands::Input {
-                r#type: commands::input::CommandType::SendCommand as i32,
+            if full_reading.is_ascii() {
+                return Ok(ConvertOutput {
+                    segment_candidates: vec![Vec::new(); req.segments.len()],
+                    page_size: Some(page_size),
+                    ..Default::default()
+                });
+            }
+            // SendKey with full kana string triggers mozc_server's realtime prediction
+            // even on multi-clause readings (UpdateComposition alone skips multi-clause prediction).
+            let sk = commands::Input {
+                r#type: commands::input::CommandType::SendKey as i32,
                 id: Some(sess.mozc_id),
                 context: base_ctx,
-                command: Some(commands::SessionCommand {
-                    r#type: commands::session_command::CommandType::UpdateComposition as i32,
-                    composition_events: vec![commands::session_command::CompositionEvent {
-                        composition_string: Some(full_reading.clone()),
-                        probability: Some(1.0),
-                    }],
+                key: Some(commands::KeyEvent {
+                    key_string: Some(full_reading.clone()),
                     ..Default::default()
                 }),
                 ..Default::default()
             };
-            let upd_out = self.client.call(&upd)?;
+            let sk_out = self.client.call(&sk)?;
             let _ = self.reset_session(CONV_SCRATCH_ID);
 
             let mut seg_cands = vec![Vec::new(); req.segments.len()];
             let mut paging = None;
             let mut prompt_hint = None;
-            if let Some(cw) = upd_out.candidate_window
+            if let Some(cw) = sk_out.candidate_window
                 && !cw.candidate.is_empty()
             {
                 let ex = extract_mozc_cw_candidates(&cw, &full_reading, 0);
@@ -1369,12 +1374,28 @@ impl MozcSessionPool {
                     ..Default::default()
                 });
                 let seg_out = self.update_comp_and_space(s2.mozc_id, &seg.reading, ctx)?;
-                let (cands, shortcuts, footer) = self.collect_segment_candidates_multi_page(
+                let rest_surface: String = seg_out
+                    .preedit
+                    .as_ref()
+                    .filter(|p| p.segment.len() > 1)
+                    .map(|p| {
+                        p.segment[1..]
+                            .iter()
+                            .map(|s| s.value.as_str())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let (mut cands, shortcuts, footer) = self.collect_segment_candidates_multi_page(
                     s2.mozc_id,
                     &seg_out,
                     &seg.reading,
                     36,
                 );
+                if !rest_surface.is_empty() {
+                    for c in &mut cands {
+                        c.text.push_str(&rest_surface);
+                    }
+                }
                 if let Some(top) = cands.first() {
                     prec.push_str(&top.text);
                 } else {
@@ -1849,7 +1870,31 @@ mod tests {
         assert_eq!(segs_locked[0].reading, "きょうは");
         assert!(segs_locked[0].locked);
 
-        // 3) Converter: prediction while composing + full multi-segment conversion.
+        // 3) Converter: prediction while composing (including multi-clause readings)
+        //    + full multi-segment conversion + single-segment whole-sentence fallback.
+        let suggest_long = pool
+            .convert_request(&ConvertRequest {
+                segments: vec![Segment {
+                    reading: "きょうはいいてんきなのでさんぽにいきたい".into(),
+                    start_byte: 0,
+                    end_byte: "きょうはいいてんきなのでさんぽにいきたい".len(),
+                    locked: false,
+                }],
+                active_segment: 0,
+                surrounding_text: None,
+                surrounding_cursor: 0,
+                epoch: 0,
+                is_suggest: true,
+                mode: InputMode::Hiragana,
+            })
+            .unwrap();
+        assert!(
+            suggest_long.segment_candidates[0]
+                .iter()
+                .any(|c| c.text.contains("天気")),
+            "expected realtime kanji suggestion for long sentence, got {:?}",
+            suggest_long.segment_candidates[0]
+        );
         let suggest_out = pool
             .convert_request(&ConvertRequest {
                 segments: vec![Segment {
