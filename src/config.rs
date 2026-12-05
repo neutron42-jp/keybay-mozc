@@ -98,11 +98,29 @@ fn opt(value: &str, label: &str) -> SelectOption {
     }
 }
 
+fn mozc_field_scope(cat: &str, key: &str) -> Option<String> {
+    if matches!(cat, "Dictionary" | "Privacy & Learning")
+        || matches!(
+            key,
+            "use_history_suggest"
+                | "use_dictionary_suggest"
+                | "use_auto_dictionary_suggestion"
+                | "check_default"
+                | "verbose_level"
+        )
+    {
+        Some("module".to_string())
+    } else {
+        None
+    }
+}
+
 fn toggle_field(key: &str, label: &str, cat: &str, desc: &str, default: bool) -> ConfigField {
     ConfigField {
         key: key.to_string(),
         label: label.to_string(),
         description: Some(format!("[{cat}] {desc}")),
+        scope: mozc_field_scope(cat, key),
         spec: ConfigFieldKind::Toggle { default },
     }
 }
@@ -125,6 +143,7 @@ fn select_field(
         key: key.to_string(),
         label: label.to_string(),
         description: Some(format!("[{cat}] {desc}")),
+        scope: mozc_field_scope(cat, key),
         spec: ConfigFieldKind::Select {
             options,
             default: safe_default,
@@ -146,6 +165,7 @@ fn int_field(
         key: key.to_string(),
         label: label.to_string(),
         description: Some(format!("[{cat}] {desc}")),
+        scope: mozc_field_scope(cat, key),
         spec: ConfigFieldKind::IntRange {
             min,
             max,
@@ -759,41 +779,49 @@ pub fn mozc_converter_schema(live: Option<&mcfg::Config>) -> ConfigSchema {
             description: Some(
                 "Launch mozc_tool --mode=config_dialog to edit custom keymap/roman tables and inspect Mozc properties".into(),
             ),
+            scope: Some("module".into()),
         },
         CustomAction {
             id: "open_dictionary_tool".into(),
             label: "Mozc Dictionary Tool".into(),
             description: Some("Open mozc_tool --mode=dictionary_tool to manage user dictionaries".into()),
+            scope: Some("module".into()),
         },
         CustomAction {
             id: "open_word_register_dialog".into(),
             label: "Register Word in Mozc Dictionary".into(),
             description: Some("Open mozc_tool --mode=word_register_dialog to add a new word".into()),
+            scope: Some("module".into()),
         },
         CustomAction {
             id: "open_about_dialog".into(),
             label: "About Mozc".into(),
             description: Some("Open mozc_tool --mode=about_dialog".into()),
+            scope: Some("module".into()),
         },
         CustomAction {
             id: "clear_user_history".into(),
             label: "Clear Conversion History".into(),
             description: Some("Send CLEAR_USER_HISTORY to mozc_server".into()),
+            scope: Some("module".into()),
         },
         CustomAction {
             id: "clear_user_prediction".into(),
             label: "Clear Prediction History".into(),
             description: Some("Send CLEAR_USER_PREDICTION to mozc_server".into()),
+            scope: Some("module".into()),
         },
         CustomAction {
             id: "sync_data".into(),
             label: "Sync Dictionary & History to Disk".into(),
             description: Some("Flush mozc_server mutable history/dictionary state with SYNC_DATA".into()),
+            scope: Some("module".into()),
         },
         CustomAction {
             id: "reload_server".into(),
             label: "Reload Mozc Config & Dictionaries".into(),
             description: Some("Send RELOAD_AND_WAIT to mozc_server".into()),
+            scope: Some("module".into()),
         },
     ];
 

@@ -34,6 +34,8 @@ pub struct ConfigField {
     pub label: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
     pub spec: ConfigFieldKind,
 }
 
@@ -43,6 +45,8 @@ pub struct CustomAction {
     pub label: String,
     #[serde(default)]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
