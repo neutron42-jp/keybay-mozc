@@ -127,6 +127,12 @@ pub struct Candidate {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommittedSegment {
+    pub reading: String,
+    pub surface: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConvertRequest {
     pub segments: Vec<Segment>,
     pub active_segment: usize,
@@ -134,6 +140,8 @@ pub struct ConvertRequest {
     pub surrounding_cursor: u32,
     pub epoch: u64,
     pub is_suggest: bool,
+    #[serde(default)]
+    pub mode: InputMode,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -141,6 +149,24 @@ pub struct ConvertOutput {
     pub segment_candidates: Vec<Vec<Candidate>>,
     #[serde(default)]
     pub async_pending: bool,
+    #[serde(default)]
+    pub candidate_paging: Option<CandidatePagingInfo>,
+    #[serde(default)]
+    pub preedit_spans: Option<Vec<StyledSpan>>,
+    #[serde(default)]
+    pub preedit_cursor_byte: Option<usize>,
+    #[serde(default)]
+    pub live_commit_text: Option<String>,
+    #[serde(default)]
+    pub reading_preview: Option<ReadingPreview>,
+    #[serde(default)]
+    pub typed_keys: Option<String>,
+    #[serde(default)]
+    pub prompt_hint: Option<String>,
+    #[serde(default)]
+    pub candidate_meaning: Option<String>,
+    #[serde(default)]
+    pub page_size: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
