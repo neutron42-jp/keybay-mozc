@@ -1,5 +1,5 @@
 import type { HostContext, LayoutPlugin, RenderSnapshot, StateSnapshot } from '../../types/keybay';
-import { buildPreeditRender, decideLayoutHint, getModeLabel } from 'keybay/shared/layout';
+import { renderStandardLayout } from 'keybay/shared/layout';
 
 export const manifest = {
   id: 'mozc.layout',
@@ -64,59 +64,16 @@ export function apply(ctx: HostContext): LayoutPlugin {
 
   return {
     render(state: StateSnapshot): RenderSnapshot {
-      const preeditRender = buildPreeditRender(state);
-      const hasPreedit = preeditRender !== null;
-
-      const items = state.segment_candidates[state.active_segment] || [];
-      const curIdx = state.selected_candidate[state.active_segment] ?? 0;
-      const paging = state.candidate_paging;
-      const shortcuts = Array.isArray(state.custom_data?.mozc_shortcuts)
-        ? (state.custom_data.mozc_shortcuts as string[])
-        : [];
-
-      let candidatesRender = null;
-      if (items.length > 0) {
-        const labels = items.map((_, i) => {
-          const sc = shortcuts[i];
-          if (sc && sc.length > 0) return `${sc}. `;
-          if (paging?.footer_label) return `${i + 1}. `;
-          return '';
-        });
-        candidatesRender = {
-          items,
-          cursor_index: paging?.unfocused ? null : curIdx,
-          page_size: state.page_size || 9,
-          layout_hint: decideLayoutHint(layoutMode, items),
-          selection_labels: labels,
-          total_count: paging?.total_count ?? null,
-          page_offset: paging?.page_offset ?? 0,
-          has_prev: paging?.has_prev ?? null,
-          has_next: paging?.has_next ?? null,
-        };
-      }
-
-      let auxUp: string | null = null;
-      let auxAutoHideMs = 0;
-      const modeName = getModeLabel(state.mode);
-      if (paging?.footer_label) {
-        auxUp = `[${paging.footer_label}]`;
-      } else if (showModeAux && state.phase !== 'Idle') {
-        auxUp = `[${modeName}]`;
-      } else if (showModePopup && state.mode_changed && !hasPreedit) {
-        auxUp = modeName;
-        auxAutoHideMs = modePopupMs;
-      }
-
-      return {
-        consumed: true,
-        client_preedit: preeditMode === 'inline' ? preeditRender : null,
-        popup_preedit: preeditMode === 'popup' ? preeditRender : null,
-        aux_up: auxUp,
-        aux_down: null,
-        aux_auto_hide_ms: auxAutoHideMs,
-        candidates: candidatesRender,
-        epoch: state.epoch,
-      };
+      return renderStandardLayout(state, {
+        layoutMode,
+        preeditMode,
+        labelStyle: 'backend',
+        showModePopup,
+        showModeAux,
+        fallbackPopupMs: modePopupMs,
+        showSegmentFallback: true,
+        pagedHeader: true,
+      });
     },
   };
 }

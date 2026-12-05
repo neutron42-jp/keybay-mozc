@@ -241,6 +241,10 @@ pub struct CandidatePagingInfo {
     pub footer_label: Option<String>,
     #[serde(default)]
     pub unfocused: bool,
+    #[serde(default)]
+    pub selection_labels: Vec<String>,
+    #[serde(default)]
+    pub numbered: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +263,14 @@ pub struct SessionState {
     pub selected_candidate: Vec<usize>,
     pub page_size: usize,
     pub candidate_paging: Option<CandidatePagingInfo>,
+    #[serde(default)]
+    pub aux_up_text: Option<String>,
+    #[serde(default)]
+    pub aux_down_text: Option<String>,
+    #[serde(default)]
+    pub mode_popup_ms: Option<u32>,
+    #[serde(default)]
+    pub correction_active: bool,
     pub surrounding_text: Option<String>,
     pub surrounding_cursor: u32,
     pub surrounding_anchor: u32,
@@ -277,6 +289,9 @@ impl SessionState {
         self.segment_candidates.clear();
         self.selected_candidate.clear();
         self.candidate_paging = None;
+        self.aux_up_text = None;
+        self.aux_down_text = None;
+        self.correction_active = false;
     }
 }
 

@@ -120,7 +120,6 @@ name = "keybay-mozc-module"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "libc",
  "prost",
  "prost-build",
  "serde",
