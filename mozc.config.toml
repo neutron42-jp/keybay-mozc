@@ -1,0 +1,50 @@
+# Keybay + Mozc 標準構成例 (~/.config/keybay/config.toml)
+# キー割り当ては [plugins."mozc.keymap"] で自由に変更でき、保存即ホットリロードされます。
+# キー操作以外のローマ字変換・文節分割・候補生成・学習・モード遷移は mozc_server と完全に同一です。
+
+[slots]
+keymap = "mozc.keymap"
+preedit = "mozc.preedit"
+segmenter = "mozc.segmenter"
+converter = "mozc.converter"
+layout = "mozc.layout"
+
+[plugins."mozc.keymap"]
+# Shift 単押し動作: "none" | "ime_toggle" | "ime_on" | "ime_off"
+shift_tap_action = "ime_toggle"
+shift_tap_max_ms = 250
+sands = false
+label_select_keys = "off"
+
+# 各機能へのキー割り当て（カンマ区切りで複数指定可能）
+ime_on = "Henkan, Hiragana, Kanji"
+ime_off = "Muhenkan, Eisu_toggle"
+ime_toggle = "Zenkaku_Hankaku, Ctrl+Space"
+convert = "Space, Henkan"
+predict_and_convert = "Tab"
+commit = "Return, Ctrl+m"
+commit_first_segment = "Ctrl+Down"
+next_candidate = "Space, Down, Henkan"
+prev_candidate = "Shift+Space, Up, Shift+Tab"
+next_page = "Page_Down, Shift+Down"
+prev_page = "Page_Up, Shift+Up"
+segment_left = "Left"
+segment_right = "Right"
+segment_shrink = "Shift+Left"
+segment_expand = "Shift+Right"
+cancel = "Escape"
+undo = "Ctrl+BackSpace"
+convert_to_hiragana = "F6"
+convert_to_katakana = "F7"
+convert_to_half_katakana = "F8"
+convert_to_full_alpha = "F9"
+convert_to_half_alpha = "F10"
+
+[plugins."mozc.converter"]
+page_size = 9
+
+[plugins."mozc.layout"]
+# "vertical" | "horizontal" | "auto"
+layout_mode = "vertical"
+preedit_mode = "inline"
+show_mode_aux = false

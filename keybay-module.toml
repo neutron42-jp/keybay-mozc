@@ -1,0 +1,9 @@
+id = "mozc"
+name = "Keybay Mozc Module"
+version = "0.1.0"
+description = "Connects Keybay to existing mozc_server for full Mozc Japanese conversion, prediction, learning, and customizable keybindings"
+plugins = ["plugins/keymap.ts", "plugins/layout.ts"]
+
+[native]
+cargo_manifest = "Cargo.toml"
+library_name = "keybay_mozc_module"
