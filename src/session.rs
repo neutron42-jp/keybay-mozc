@@ -1234,15 +1234,6 @@ impl MozcSessionPool {
         }
         let prefs = self.request_prefs.lock().expect("request_prefs lock").clone();
         let page_size = prefs.page_size.clamp(1, 9) as usize;
-        if req.is_suggest {
-            // Keep pre-conversion typing clean (no blocking modal candidate list while typing).
-            return Ok(ConvertOutput {
-                segment_candidates: vec![Vec::new(); req.segments.len()],
-                page_size: Some(page_size),
-                ..Default::default()
-            });
-        }
-
         const CONV_SCRATCH_ID: u64 = 0xFFFF_FFFF_0000_0001u64;
         let _ = self.reset_session(CONV_SCRATCH_ID);
         let sess = self.sync_session_prefs(CONV_SCRATCH_ID)?;
@@ -1268,8 +1259,62 @@ impl MozcSessionPool {
             None
         };
 
-        // Try whole-sentence conversion first so context across segments is exact.
         let full_reading: String = req.segments.iter().map(|s| s.reading.as_str()).collect();
+        if req.is_suggest {
+            let upd = commands::Input {
+                r#type: commands::input::CommandType::SendCommand as i32,
+                id: Some(sess.mozc_id),
+                context: base_ctx,
+                command: Some(commands::SessionCommand {
+                    r#type: commands::session_command::CommandType::UpdateComposition as i32,
+                    composition_events: vec![commands::session_command::CompositionEvent {
+                        composition_string: Some(full_reading.clone()),
+                        probability: Some(1.0),
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let upd_out = self.client.call(&upd)?;
+            let _ = self.reset_session(CONV_SCRATCH_ID);
+
+            let mut seg_cands = vec![Vec::new(); req.segments.len()];
+            let mut paging = None;
+            let mut prompt_hint = None;
+            if let Some(cw) = upd_out.candidate_window
+                && !cw.candidate.is_empty()
+            {
+                let ex = extract_mozc_cw_candidates(&cw, &full_reading, 0);
+                let total = cw.size;
+                let unfocused = cw.focused_index.is_none();
+                let raw_footer = cw
+                    .footer
+                    .as_ref()
+                    .and_then(|f| f.label.clone().or_else(|| f.sub_label.clone()));
+                prompt_hint = if unfocused { raw_footer.clone() } else { None };
+                let footer_label = if unfocused { None } else { raw_footer };
+                if let Some(slot0) = seg_cands.first_mut() {
+                    *slot0 = ex.candidates;
+                }
+                paging = Some(CandidatePagingInfo {
+                    total_count: Some(total),
+                    page_offset: cw.candidate.first().map(|c| c.index).unwrap_or(0),
+                    has_prev: Some(false),
+                    has_next: Some((cw.candidate.len() as u32) < total),
+                    footer_label,
+                    unfocused,
+                    selection_labels: ex.shortcuts,
+                    numbered: None,
+                });
+            }
+            return Ok(ConvertOutput {
+                segment_candidates: seg_cands,
+                candidate_paging: paging,
+                prompt_hint,
+                page_size: Some(page_size),
+                ..Default::default()
+            });
+        }
         let first_out = self.update_comp_and_space(sess.mozc_id, &full_reading, base_ctx)?;
         let boundaries_match = first_out.preedit.as_ref().is_some_and(|pre| {
             pre.segment.len() == req.segments.len()
@@ -1804,7 +1849,26 @@ mod tests {
         assert_eq!(segs_locked[0].reading, "きょうは");
         assert!(segs_locked[0].locked);
 
-        // 3) Converter: full conversion returns candidates, shortcuts, and paging.
+        // 3) Converter: prediction while composing + full multi-segment conversion.
+        let suggest_out = pool
+            .convert_request(&ConvertRequest {
+                segments: vec![Segment {
+                    reading: "きょうは".into(),
+                    start_byte: 0,
+                    end_byte: "きょうは".len(),
+                    locked: false,
+                }],
+                active_segment: 0,
+                surrounding_text: None,
+                surrounding_cursor: 0,
+                epoch: 0,
+                is_suggest: true,
+                mode: InputMode::Hiragana,
+            })
+            .unwrap();
+        assert!(!suggest_out.segment_candidates[0].is_empty(), "expected mozc suggest candidates");
+        assert_eq!(suggest_out.candidate_paging.as_ref().map(|p| p.unfocused), Some(true));
+
         let out = pool
             .convert_request(&ConvertRequest {
                 segments: segs.clone(),
