@@ -1159,6 +1159,7 @@ impl MozcSessionPool {
                     text: reading.to_string(),
                     reading: reading.to_string(),
                     comment: None,
+                    meaning: None,
                     source: "mozc".to_string(),
                     score: 0.1,
                     id: None,
@@ -1218,6 +1219,7 @@ impl MozcSessionPool {
                 text: reading.to_string(),
                 reading: reading.to_string(),
                 comment: None,
+                meaning: None,
                 source: "mozc".to_string(),
                 score: 0.1,
                 id: None,
@@ -1290,7 +1292,6 @@ impl MozcSessionPool {
                 && !cw.candidate.is_empty()
             {
                 let ex = extract_mozc_cw_candidates(&cw, &full_reading, 0);
-                let total = cw.size;
                 let unfocused = cw.focused_index.is_none();
                 let raw_footer = cw
                     .footer
@@ -1302,10 +1303,10 @@ impl MozcSessionPool {
                     *slot0 = ex.candidates;
                 }
                 paging = Some(CandidatePagingInfo {
-                    total_count: Some(total),
-                    page_offset: cw.candidate.first().map(|c| c.index).unwrap_or(0),
-                    has_prev: Some(false),
-                    has_next: Some((cw.candidate.len() as u32) < total),
+                    total_count: None,
+                    page_offset: 0,
+                    has_prev: None,
+                    has_next: None,
                     footer_label,
                     unfocused,
                     selection_labels: ex.shortcuts,
@@ -1410,14 +1411,11 @@ impl MozcSessionPool {
         }
         let _ = self.reset_session(CONV_SCRATCH_ID);
 
-        let active_total = all_cands
-            .get(req.active_segment)
-            .map(|c| c.len() as u32);
         Ok(ConvertOutput {
             segment_candidates: all_cands,
             async_pending: false,
             candidate_paging: Some(CandidatePagingInfo {
-                total_count: active_total,
+                total_count: None,
                 page_offset: 0,
                 has_prev: None,
                 has_next: None,
@@ -1535,7 +1533,13 @@ fn extract_mozc_cw_candidates(
             if let Some(desc) = &ann.description
                 && !desc.is_empty()
             {
-                comment_parts.push(format!("[{desc}]"));
+                let short_desc: String = if desc.chars().count() > 16 {
+                    let prefix: String = desc.chars().take(15).collect();
+                    format!("{prefix}…")
+                } else {
+                    desc.clone()
+                };
+                comment_parts.push(format!("[{short_desc}]"));
             }
             if let Some(sc) = &ann.shortcut {
                 shortcut = sc.clone();
@@ -1544,12 +1548,10 @@ fn extract_mozc_cw_candidates(
             text.push_str(&cand.value);
         }
 
-        if let Some(info_id) = cand.information_id
-            && let Some((title, desc)) = usage_map.get(&info_id)
-            && !desc.is_empty()
-        {
-            comment_parts.push(format!("{title}: {desc}"));
-        }
+        let meaning = cand
+            .information_id
+            .and_then(|info_id| usage_map.get(&info_id))
+            .and_then(|(title, desc)| format_mozc_usage(title, desc));
 
         if cw.focused_index == Some(cand.index) {
             focused_local = Some(i);
@@ -1566,6 +1568,7 @@ fn extract_mozc_cw_candidates(
             } else {
                 Some(comment_parts.join(" "))
             },
+            meaning,
             source: "mozc".to_string(),
             score: 1.0 - ((score_base + i) as f32 * 0.001),
             id: cand.id,
@@ -1577,6 +1580,45 @@ fn extract_mozc_cw_candidates(
         ids,
         focused_local,
     }
+}
+
+fn format_mozc_usage(title: &str, desc: &str) -> Option<String> {
+    let clean_desc: String = desc.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean_desc.is_empty() {
+        return None;
+    }
+    let clean_title: String = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let raw = if clean_title.is_empty() || clean_desc.starts_with(&clean_title) {
+        clean_desc
+    } else {
+        format!("{clean_title}: {clean_desc}")
+    };
+    const MAX_LINE_CHARS: usize = 26;
+    const MAX_LINES: usize = 3;
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut cur_len = 0usize;
+    let chars: Vec<char> = raw.chars().collect();
+    for (idx, &ch) in chars.iter().enumerate() {
+        cur.push(ch);
+        cur_len += 1;
+        let at_punct = matches!(ch, '。' | '、' | '.' | ',' | '」' | ')');
+        if (cur_len >= MAX_LINE_CHARS || (cur_len >= MAX_LINE_CHARS - 6 && at_punct))
+            && idx + 1 < chars.len()
+        {
+            if lines.len() + 1 >= MAX_LINES {
+                cur.push('…');
+                lines.push(cur);
+                return Some(lines.join("\n"));
+            }
+            lines.push(std::mem::take(&mut cur));
+            cur_len = 0;
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    Some(lines.join("\n"))
 }
 
 fn char_to_byte_idx(s: &str, char_idx: usize) -> usize {
@@ -1936,10 +1978,85 @@ mod tests {
             out.segment_candidates[1]
         );
         assert!(out.candidate_paging.is_some());
+        assert_eq!(
+            out.candidate_paging.as_ref().and_then(|p| p.total_count),
+            None,
+            "multi-page converter output should let KeybayCandidateList paginate by page_size"
+        );
+        let hashi_out = pool
+            .convert_request(&ConvertRequest {
+                segments: vec![Segment {
+                    reading: "はし".into(),
+                    start_byte: 0,
+                    end_byte: "はし".len(),
+                    locked: false,
+                }],
+                active_segment: 0,
+                surrounding_text: None,
+                surrounding_cursor: 0,
+                epoch: 2,
+                is_suggest: false,
+                mode: InputMode::Hiragana,
+            })
+            .unwrap();
+        assert_eq!(hashi_out.page_size, Some(9));
+        let hashi_cands = &hashi_out.segment_candidates[0];
+        assert!(hashi_cands.len() > 9, "expected multi-page candidates for はし");
+        for c in hashi_cands {
+            if let Some(comment) = &c.comment {
+                assert!(
+                    comment.chars().count() <= 20,
+                    "inline Candidate.comment unexpectedly huge for {}: {:?}",
+                    c.text,
+                    comment
+                );
+            }
+            if let Some(meaning) = &c.meaning {
+                assert!(meaning.lines().count() <= 3, "meaning too tall: {meaning:?}");
+            }
+        }
         pool.on_commit_segments(&[CommittedSegment {
             reading: "きょうは".into(),
             surface: "今日は".into(),
         }])
         .unwrap();
+    }
+
+    #[test]
+    fn extract_usage_dictionary_moves_to_meaning_not_inline_comment() {
+        let cw = commands::CandidateWindow {
+            candidate: vec![commands::candidate_window::Candidate {
+                index: 0,
+                value: "橋".to_string(),
+                id: Some(1),
+                information_id: Some(7),
+                annotation: Some(commands::Annotation {
+                    description: Some("名".to_string()),
+                    shortcut: Some("1".to_string()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            usages: Some(commands::InformationList {
+                information: vec![commands::Information {
+                    id: Some(7),
+                    title: Some("橋".to_string()),
+                    description: Some(
+                        "川などの両岸を結んで渡るようにした構築物。「―をかける」".to_string(),
+                    ),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let ex = extract_mozc_cw_candidates(&cw, "はし", 0);
+        assert_eq!(ex.candidates.len(), 1);
+        let c = &ex.candidates[0];
+        assert_eq!(c.comment.as_deref(), Some("[名]"));
+        let meaning = c.meaning.as_deref().expect("usage should go to meaning");
+        assert!(meaning.contains("川などの両岸"));
+        assert!(meaning.lines().count() <= 3);
+        assert!(meaning.lines().all(|l| l.chars().count() <= 27));
     }
 }

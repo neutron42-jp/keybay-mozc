@@ -67,7 +67,7 @@ export const manifest = {
       {
         key: 'show_meaning',
         label: 'Show Candidate Meaning in AuxDown',
-        spec: { kind: 'toggle', default: false },
+        spec: { kind: 'toggle', default: true },
       },
     ],
   },
@@ -79,7 +79,7 @@ export function apply(ctx: HostContext): LayoutPlugin {
   const showModePopup = ctx.config.show_mode_popup !== false;
   const modePopupMs = Math.max(300, Math.min(5000, Number(ctx.config.mode_popup_ms ?? 1200)));
   const showModeAux = ctx.config.show_mode_aux === true;
-  const showMeaning = ctx.config.show_meaning === true;
+  const showMeaning = ctx.config.show_meaning !== false;
 
   return {
     render(state: StateSnapshot): RenderSnapshot {
@@ -89,7 +89,7 @@ export function apply(ctx: HostContext): LayoutPlugin {
       const items = state.segment_candidates[state.active_segment] || [];
       const curIdx = state.selected_candidate[state.active_segment] ?? 0;
       const paging = state.candidate_paging;
-      const pageSize = state.page_size || 9;
+      const pageSize = Math.max(1, Math.min(9, state.page_size || 9));
 
       let candidatesRender: CandidateListRender | null = null;
       if (items.length > 0) {

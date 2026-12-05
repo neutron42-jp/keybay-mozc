@@ -120,6 +120,8 @@ pub struct Candidate {
     pub text: String,
     pub reading: String,
     pub comment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meaning: Option<String>,
     pub source: String,
     pub score: f32,
     #[serde(default)]
