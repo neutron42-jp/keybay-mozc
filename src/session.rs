@@ -857,24 +857,13 @@ impl MozcSessionPool {
                 state.selected_candidate[state.active_segment] = local_cursor;
             }
 
-            let footer_label = cw.footer.as_ref().and_then(|f| {
-                let mut parts = Vec::new();
-                if let Some(lbl) = &f.label {
-                    parts.push(lbl.clone());
-                } else if let Some(sub) = &f.sub_label {
-                    parts.push(sub.clone());
-                }
-                if f.index_visible.unwrap_or(false)
-                    && let Some(focused) = cw.focused_index
-                {
-                    parts.push(format!("{}/{}", focused + 1, cw.size));
-                }
-                if parts.is_empty() {
-                    None
-                } else {
-                    Some(parts.join(" "))
-                }
-            });
+            let raw_footer = cw
+                .footer
+                .as_ref()
+                .and_then(|f| f.label.clone().or_else(|| f.sub_label.clone()));
+            let unfocused = cw.focused_index.is_none();
+            state.prompt_hint = if unfocused { raw_footer.clone() } else { None };
+            let footer_label = if unfocused { None } else { raw_footer };
 
             state.candidate_paging = Some(CandidatePagingInfo {
                 total_count: Some(total_count),
@@ -882,7 +871,7 @@ impl MozcSessionPool {
                 has_prev: Some(has_prev),
                 has_next: Some(has_next),
                 footer_label,
-                unfocused: cw.focused_index.is_none(),
+                unfocused,
                 selection_labels: shortcuts,
                 numbered: None,
             });
@@ -890,6 +879,7 @@ impl MozcSessionPool {
             state.segment_candidates.clear();
             state.selected_candidate.clear();
             state.candidate_paging = None;
+            state.prompt_hint = None;
         }
 
         if let Some(s) = self

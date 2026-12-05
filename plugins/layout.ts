@@ -1,5 +1,17 @@
-import type { HostContext, LayoutPlugin, RenderSnapshot, StateSnapshot } from '../../types/keybay';
-import { renderStandardLayout } from 'keybay/shared/layout';
+import type {
+  CandidateListRender,
+  HostContext,
+  LayoutPlugin,
+  RenderSnapshot,
+  StateSnapshot,
+} from '../../types/keybay';
+import {
+  buildCandidateLabels,
+  buildPreeditRender,
+  decideLayoutHint,
+  formatCandidateCounter,
+  getModeLabel,
+} from 'keybay/shared/layout';
 
 export const manifest = {
   id: 'mozc.layout',
@@ -9,7 +21,8 @@ export const manifest = {
   configSchema: {
     plugin_id: 'mozc.layout',
     display_name: 'Mozc Layout',
-    description: 'Reproduces Mozc preedit, candidate window, annotations, and footer (supports vertical/horizontal orientation)',
+    description:
+      'Mozc-style vertical candidates, [N/Total] counter header, inline annotations, and clean AuxDown',
     fields: [
       {
         key: 'layout_mode',
@@ -51,6 +64,11 @@ export const manifest = {
         label: 'Show Mode Indicator While Composing',
         spec: { kind: 'toggle', default: false },
       },
+      {
+        key: 'show_meaning',
+        label: 'Show Candidate Meaning in AuxDown',
+        spec: { kind: 'toggle', default: false },
+      },
     ],
   },
 };
@@ -61,19 +79,65 @@ export function apply(ctx: HostContext): LayoutPlugin {
   const showModePopup = ctx.config.show_mode_popup !== false;
   const modePopupMs = Math.max(300, Math.min(5000, Number(ctx.config.mode_popup_ms ?? 1200)));
   const showModeAux = ctx.config.show_mode_aux === true;
+  const showMeaning = ctx.config.show_meaning === true;
 
   return {
     render(state: StateSnapshot): RenderSnapshot {
-      return renderStandardLayout(state, {
-        layoutMode,
-        preeditMode,
-        labelStyle: 'backend',
-        showModePopup,
-        showModeAux,
-        fallbackPopupMs: modePopupMs,
-        showSegmentFallback: true,
-        pagedHeader: true,
-      });
+      const preeditRender = buildPreeditRender(state, { showSegmentFallback: true });
+      const hasPreedit = preeditRender !== null;
+
+      const items = state.segment_candidates[state.active_segment] || [];
+      const curIdx = state.selected_candidate[state.active_segment] ?? 0;
+      const paging = state.candidate_paging;
+      const pageSize = state.page_size || 9;
+
+      let candidatesRender: CandidateListRender | null = null;
+      if (items.length > 0) {
+        candidatesRender = {
+          items,
+          cursor_index: paging?.unfocused ? null : curIdx,
+          page_size: pageSize,
+          layout_hint: decideLayoutHint(layoutMode, items),
+          selection_labels: buildCandidateLabels(items.length, pageSize, 'backend', state, true),
+          total_count: paging?.total_count ?? null,
+          page_offset: paging?.page_offset ?? 0,
+          has_prev: paging?.has_prev ?? null,
+          has_next: paging?.has_next ?? null,
+        };
+      }
+
+      let auxUp: string | null = null;
+      let auxAutoHideMs = 0;
+      const modeName = getModeLabel(state.mode);
+      const counter = formatCandidateCounter(state);
+
+      if (counter && paging?.footer_label) {
+        auxUp = `[${paging.footer_label} ${counter}]`;
+      } else if (counter) {
+        auxUp = `[${counter}]`;
+      } else if (state.prompt_hint && state.phase === 'Composing') {
+        auxUp = `[${state.prompt_hint}]`;
+      } else if (paging?.footer_label) {
+        auxUp = `[${paging.footer_label}]`;
+      } else if (showModeAux && state.phase !== 'Idle') {
+        auxUp = `[${modeName}]`;
+      } else if (showModePopup && !hasPreedit && ((state.mode_popup_ms ?? 0) > 0 || state.mode_changed)) {
+        auxUp = modeName;
+        auxAutoHideMs = (state.mode_popup_ms && state.mode_popup_ms > 0) ? state.mode_popup_ms : modePopupMs;
+      }
+
+      const auxDown = showMeaning && state.candidate_meaning ? state.candidate_meaning : null;
+
+      return {
+        consumed: true,
+        client_preedit: preeditMode === 'inline' ? preeditRender : null,
+        popup_preedit: preeditMode === 'popup' ? preeditRender : null,
+        aux_up: auxUp,
+        aux_down: auxDown,
+        aux_auto_hide_ms: auxAutoHideMs,
+        candidates: candidatesRender,
+        epoch: state.epoch,
+      };
     },
   };
 }

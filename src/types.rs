@@ -233,6 +233,16 @@ pub enum Intent {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadingPreview {
+    #[serde(default)]
+    pub before: String,
+    #[serde(default)]
+    pub focus: String,
+    #[serde(default)]
+    pub after: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CandidatePagingInfo {
     pub total_count: Option<u32>,
     pub page_offset: u32,
@@ -262,11 +272,16 @@ pub struct SessionState {
     pub segment_candidates: Vec<Vec<Candidate>>,
     pub selected_candidate: Vec<usize>,
     pub page_size: usize,
+    #[serde(default)]
     pub candidate_paging: Option<CandidatePagingInfo>,
     #[serde(default)]
-    pub aux_up_text: Option<String>,
+    pub reading_preview: Option<ReadingPreview>,
     #[serde(default)]
-    pub aux_down_text: Option<String>,
+    pub typed_keys: Option<String>,
+    #[serde(default)]
+    pub prompt_hint: Option<String>,
+    #[serde(default)]
+    pub candidate_meaning: Option<String>,
     #[serde(default)]
     pub mode_popup_ms: Option<u32>,
     pub surrounding_text: Option<String>,
@@ -287,8 +302,10 @@ impl SessionState {
         self.segment_candidates.clear();
         self.selected_candidate.clear();
         self.candidate_paging = None;
-        self.aux_up_text = None;
-        self.aux_down_text = None;
+        self.reading_preview = None;
+        self.typed_keys = None;
+        self.prompt_hint = None;
+        self.candidate_meaning = None;
     }
 }
 
