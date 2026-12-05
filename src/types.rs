@@ -269,8 +269,6 @@ pub struct SessionState {
     pub aux_down_text: Option<String>,
     #[serde(default)]
     pub mode_popup_ms: Option<u32>,
-    #[serde(default)]
-    pub correction_active: bool,
     pub surrounding_text: Option<String>,
     pub surrounding_cursor: u32,
     pub surrounding_anchor: u32,
@@ -291,7 +289,6 @@ impl SessionState {
         self.candidate_paging = None;
         self.aux_up_text = None;
         self.aux_down_text = None;
-        self.correction_active = false;
     }
 }
 

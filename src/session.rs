@@ -975,34 +975,6 @@ impl MozcSessionPool {
         }
         Ok(all)
     }
-
-    /// Extract editable hiragana reading for generic Correction plugins.
-    pub fn extract_editable_reading(
-        &self,
-        session_id: u64,
-        state: &SessionState,
-    ) -> Result<Option<String>> {
-        if state.preedit.text.is_empty()
-            || state.mode == InputMode::Direct
-            || state.preedit.text.is_ascii()
-        {
-            return Ok(None);
-        }
-        let reading = if !state.segments.is_empty() {
-            state
-                .segments
-                .iter()
-                .map(|s| s.reading.as_str())
-                .collect::<String>()
-        } else {
-            state.preedit.text.clone()
-        };
-        if reading.is_empty() {
-            return Ok(None);
-        }
-        let _ = self.reset_session(session_id);
-        Ok(Some(reading))
-    }
 }
 
 impl Drop for MozcSessionPool {
