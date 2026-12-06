@@ -11,6 +11,7 @@ import {
   decideLayoutHint,
   formatCandidateCounter,
   getModeLabel,
+  utf8ByteLen,
 } from 'keybay/shared/layout';
 
 export const manifest = {
@@ -84,6 +85,20 @@ export function apply(ctx: HostContext): LayoutPlugin {
   return {
     render(state: StateSnapshot): RenderSnapshot {
       const preeditRender = buildPreeditRender(state, { showSegmentFallback: true });
+      if (
+        preeditRender &&
+        state.phase === 'Converting' &&
+        state.segments.length > 1 &&
+        preeditRender.spans.length === state.segments.length &&
+        state.active_segment > 0 &&
+        preeditRender.cursor_byte === 0
+      ) {
+        let activeStartByte = 0;
+        for (let i = 0; i < state.active_segment && i < preeditRender.spans.length; i++) {
+          activeStartByte += utf8ByteLen(preeditRender.spans[i].text);
+        }
+        preeditRender.cursor_byte = activeStartByte;
+      }
       const hasPreedit = preeditRender !== null;
 
       const items = state.segment_candidates[state.active_segment] || [];
@@ -110,11 +125,21 @@ export function apply(ctx: HostContext): LayoutPlugin {
       let auxAutoHideMs = 0;
       const modeName = getModeLabel(state.mode);
       const counter = formatCandidateCounter(state);
+      const segIndicator =
+        state.phase === 'Converting' && state.segments.length > 1
+          ? `${state.active_segment + 1}/${state.segments.length} ${state.segments[state.active_segment]?.reading ?? ''}`.trim()
+          : '';
 
-      if (counter && paging?.footer_label) {
+      if (segIndicator && counter && paging?.footer_label) {
+        auxUp = `[${segIndicator} · ${paging.footer_label} ${counter}]`;
+      } else if (segIndicator && counter) {
+        auxUp = `[${segIndicator} · ${counter}]`;
+      } else if (counter && paging?.footer_label) {
         auxUp = `[${paging.footer_label} ${counter}]`;
       } else if (counter) {
         auxUp = `[${counter}]`;
+      } else if (segIndicator) {
+        auxUp = `[${segIndicator}]`;
       } else if (state.prompt_hint && state.phase === 'Composing') {
         auxUp = `[${state.prompt_hint}]`;
       } else if (paging?.footer_label) {
