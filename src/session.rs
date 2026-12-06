@@ -158,7 +158,13 @@ impl MozcSessionPool {
             }),
             ..Default::default()
         };
-        let _ = self.client.call(&input)?;
+        let out = self.client.call(&input)?;
+        if is_session_failure(&out) {
+            self.sessions
+                .lock()
+                .expect("mozc sessions lock")
+                .remove(&session_id);
+        }
         Ok(())
     }
 
@@ -927,16 +933,48 @@ impl MozcSessionPool {
     }
 
     fn sync_session_prefs(&self, session_id: u64) -> Result<CachedSession> {
-        let sess = self.ensure_mozc_session(session_id)?;
+        let mut sess = self.ensure_mozc_session(session_id)?;
         let prefs = self.request_prefs.lock().expect("request_prefs lock").clone();
-        let req_input = commands::Input {
+        let make_req = |mozc_id: u64| commands::Input {
             r#type: commands::input::CommandType::SetRequest as i32,
-            id: Some(sess.mozc_id),
+            id: Some(mozc_id),
             request: Some(build_request(&prefs)),
             ..Default::default()
         };
-        let _ = self.client.call(&req_input);
+        if let Ok(out) = self.client.call(&make_req(sess.mozc_id))
+            && is_session_failure(&out)
+        {
+            debug!(session_id, "mozc scratch session expired on SetRequest; recreating");
+            self.sessions
+                .lock()
+                .expect("mozc sessions lock")
+                .remove(&session_id);
+            sess = self.ensure_mozc_session(session_id)?;
+            let _ = self.client.call(&make_req(sess.mozc_id));
+        }
         Ok(sess)
+    }
+
+    fn update_comp_and_space_fresh(
+        &self,
+        scratch_id: u64,
+        reading: &str,
+        context: Option<commands::Context>,
+    ) -> Result<(CachedSession, commands::Output)> {
+        let _ = self.reset_session(scratch_id);
+        let sess = self.sync_session_prefs(scratch_id)?;
+        let out = self.update_comp_and_space(sess.mozc_id, reading, context.clone())?;
+        if is_session_failure(&out) {
+            debug!(scratch_id, "mozc scratch session expired during conversion; recreating");
+            self.sessions
+                .lock()
+                .expect("mozc sessions lock")
+                .remove(&scratch_id);
+            let fresh = self.sync_session_prefs(scratch_id)?;
+            let retried = self.update_comp_and_space(fresh.mozc_id, reading, context)?;
+            return Ok((fresh, retried));
+        }
+        Ok((sess, out))
     }
 
     fn run_mozc_key_seq(&self, session_id: u64, seq: &str) -> Result<String> {
@@ -1018,9 +1056,7 @@ impl MozcSessionPool {
         }
 
         const SEG_SCRATCH_ID: u64 = 0xFFFF_FFFF_0000_0003u64;
-        let _ = self.reset_session(SEG_SCRATCH_ID);
-        let sess = self.sync_session_prefs(SEG_SCRATCH_ID)?;
-        let out = self.update_comp_and_space(sess.mozc_id, tail, None)?;
+        let (_, out) = self.update_comp_and_space_fresh(SEG_SCRATCH_ID, tail, None)?;
         let _ = self.reset_session(SEG_SCRATCH_ID);
 
         if let Some(pre) = out.preedit {
@@ -1153,6 +1189,7 @@ impl MozcSessionPool {
         mozc_id: u64,
         initial_out: &commands::Output,
         reading: &str,
+        fallback_surface: Option<&str>,
         max_cands: usize,
     ) -> (Vec<Candidate>, Vec<String>, Option<String>) {
         let mut owned_out: Option<commands::Output> = None;
@@ -1176,7 +1213,9 @@ impl MozcSessionPool {
                     }),
                     ..Default::default()
                 };
-                if let Ok(o3) = self.client.call(&up) {
+                if let Ok(o3) = self.client.call(&up)
+                    && o3.candidate_window.is_some()
+                {
                     owned_out = Some(o3);
                 } else {
                     owned_out = Some(o2);
@@ -1195,15 +1234,7 @@ impl MozcSessionPool {
 
         let Some(first_cw) = first_cw_ref else {
             return (
-                vec![Candidate {
-                    text: reading.to_string(),
-                    reading: reading.to_string(),
-                    comment: None,
-                    meaning: None,
-                    source: "mozc".to_string(),
-                    score: 0.1,
-                    id: None,
-                }],
+                fallback_candidates_for_segment(reading, fallback_surface),
                 Vec::new(),
                 None,
             );
@@ -1255,15 +1286,7 @@ impl MozcSessionPool {
         }
 
         if candidates.is_empty() {
-            candidates.push(Candidate {
-                text: reading.to_string(),
-                reading: reading.to_string(),
-                comment: None,
-                meaning: None,
-                source: "mozc".to_string(),
-                score: 0.1,
-                id: None,
-            });
+            candidates = fallback_candidates_for_segment(reading, fallback_surface);
         }
         (candidates, shortcuts, footer_label)
     }
@@ -1361,7 +1384,8 @@ impl MozcSessionPool {
                 ..Default::default()
             });
         }
-        let first_out = self.update_comp_and_space(sess.mozc_id, &full_reading, base_ctx)?;
+        let (sess, first_out) =
+            self.update_comp_and_space_fresh(CONV_SCRATCH_ID, &full_reading, base_ctx.clone())?;
         let boundaries_match = first_out.preedit.as_ref().is_some_and(|pre| {
             pre.segment.len() == req.segments.len()
                 && pre
@@ -1378,10 +1402,16 @@ impl MozcSessionPool {
         if boundaries_match {
             let mut cur_out = first_out;
             for i in 0..req.segments.len() {
+                let surface = cur_out
+                    .preedit
+                    .as_ref()
+                    .and_then(|p| p.segment.get(i))
+                    .map(|s| s.value.clone());
                 let (cands, shortcuts, footer) = self.collect_segment_candidates_multi_page(
                     sess.mozc_id,
                     &cur_out,
                     &req.segments[i].reading,
+                    surface.as_deref(),
                     45,
                 );
                 if i == req.active_segment {
@@ -1407,14 +1437,18 @@ impl MozcSessionPool {
             // segment sequentially using prior segments' top surfaces as Mozc preceding_text.
             let mut prec = base_prec;
             for (i, seg) in req.segments.iter().enumerate() {
-                let _ = self.reset_session(CONV_SCRATCH_ID);
-                let s2 = self.sync_session_prefs(CONV_SCRATCH_ID)?;
                 let ctx = Some(commands::Context {
                     preceding_text: Some(prec.clone()),
                     following_text: Some(base_follow.clone()),
                     ..Default::default()
                 });
-                let seg_out = self.update_comp_and_space(s2.mozc_id, &seg.reading, ctx)?;
+                let (s2, seg_out) =
+                    self.update_comp_and_space_fresh(CONV_SCRATCH_ID, &seg.reading, ctx)?;
+                let surface0 = seg_out
+                    .preedit
+                    .as_ref()
+                    .and_then(|p| p.segment.first())
+                    .map(|s| s.value.clone());
                 let rest_surface: String = seg_out
                     .preedit
                     .as_ref()
@@ -1430,6 +1464,7 @@ impl MozcSessionPool {
                     s2.mozc_id,
                     &seg_out,
                     &seg.reading,
+                    surface0.as_deref(),
                     36,
                 );
                 if !rest_surface.is_empty() {
@@ -2099,4 +2134,60 @@ mod tests {
         assert!(meaning.lines().count() <= 3);
         assert!(meaning.lines().all(|l| l.chars().count() <= 27));
     }
+
+    #[test]
+    fn fallback_candidates_preserve_converted_preedit_surface() {
+        let cands = fallback_candidates_for_segment("きょう", Some("今日"));
+        assert_eq!(cands.len(), 2);
+        assert_eq!(cands[0].text, "今日");
+        assert_eq!(cands[1].text, "きょう");
+
+        let raw_only = fallback_candidates_for_segment("きょう", Some("きょう"));
+        assert_eq!(raw_only.len(), 1);
+        assert_eq!(raw_only[0].text, "きょう");
+    }
+
+    #[test]
+    fn detects_mozc_session_failure_error_code() {
+        let expired = commands::Output {
+            error_code: Some(commands::output::ErrorCode::SessionFailure as i32),
+            ..Default::default()
+        };
+        assert!(is_session_failure(&expired));
+        assert!(!is_session_failure(&commands::Output::default()));
+    }
+}
+
+fn is_session_failure(out: &commands::Output) -> bool {
+    out.error_code == Some(commands::output::ErrorCode::SessionFailure as i32)
+}
+
+fn fallback_candidates_for_segment(
+    reading: &str,
+    fallback_surface: Option<&str>,
+) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    if let Some(surface) = fallback_surface.filter(|s| !s.is_empty()) {
+        out.push(Candidate {
+            text: surface.to_string(),
+            reading: reading.to_string(),
+            comment: None,
+            meaning: None,
+            source: "mozc".to_string(),
+            score: 1.0,
+            id: None,
+        });
+    }
+    if out.first().map(|c| c.text.as_str()) != Some(reading) {
+        out.push(Candidate {
+            text: reading.to_string(),
+            reading: reading.to_string(),
+            comment: None,
+            meaning: None,
+            source: "mozc".to_string(),
+            score: 0.1,
+            id: None,
+        });
+    }
+    out
 }

@@ -237,6 +237,19 @@ export function apply(ctx: HostContext): KeymapPlugin {
           [b.cancel, { type: 'Cancel' }],
         ]);
         if (hit) return hit;
+
+        // Treat accidental Shift+Space while composing (e.g. Shift rollover after !/?/A-Z)
+        // as conversion whenever unmodified Space is bound to convert and Shift+Space isn't bound.
+        if (
+          effectiveShift &&
+          key.keysym === 0x0020 &&
+          !key.modifiers.ctrl &&
+          !key.modifiers.alt &&
+          !key.modifiers.super &&
+          matchesCombo(key, b.convert, false)
+        ) {
+          return { type: 'Consumed', intents: [{ type: 'StartConvert' }] };
+        }
       }
 
       if (state.phase === 'Idle') {
@@ -262,6 +275,11 @@ export function apply(ctx: HostContext): KeymapPlugin {
 
       if (state.phase === 'Idle') {
         return { type: 'PassThrough' };
+      }
+
+      // Unbound modified keys or Space should not fall into RawKey -> InputChar(' ').
+      if (key.modifiers.ctrl || key.modifiers.alt || key.modifiers.super || key.keysym === 0x0020) {
+        return { type: 'Consumed', intents: [{ type: 'NoOp' }] };
       }
 
       return {
