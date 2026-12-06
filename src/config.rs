@@ -99,16 +99,7 @@ fn opt(value: &str, label: &str) -> SelectOption {
 }
 
 fn mozc_field_scope(cat: &str, key: &str) -> Option<String> {
-    if matches!(cat, "Dictionary" | "Privacy & Learning")
-        || matches!(
-            key,
-            "use_history_suggest"
-                | "use_dictionary_suggest"
-                | "use_auto_dictionary_suggestion"
-                | "check_default"
-                | "verbose_level"
-        )
-    {
+    if matches!(cat, "Privacy & Learning") || matches!(key, "check_default" | "verbose_level") {
         Some("module".to_string())
     } else {
         None
